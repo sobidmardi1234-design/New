@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="bn"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HDS 24 Overlay</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;background:transparent;font-family:Arial,Helvetica,sans-serif;color:white}
+.wrap{position:absolute;top:var(--overlay-top,5%);left:50%;transform:translateX(-50%) scale(var(--overlay-scale,1));transform-origin:top center;width:var(--overlay-width,100%);display:flex;align-items:stretch;filter:drop-shadow(0 3px 8px #0009);min-width:min(760px,96vw)}
+.brand{background:#e11d48;padding:0 13px;display:flex;align-items:center;font-weight:900;font-size:14px;letter-spacing:1px}
+.team{background:#101820;display:flex;align-items:center;gap:9px;padding:9px 14px;min-width:190px}
+.swatch{display:block;width:10px;min-width:10px;height:40px;border-radius:2px;background:#16a34a;box-shadow:0 0 0 1px #ffffff55}
+.name{font-size:var(--team-font-size,16px);font-weight:800;white-space:nowrap}.score{font-size:25px;font-weight:900;margin-left:auto;padding-left:10px}
+.mid{background:#263445;padding:8px 15px;text-align:center;min-width:115px;display:flex;flex-direction:column;justify-content:center}
+.time{font-size:var(--timer-font-size,20px);font-weight:900;font-variant-numeric:tabular-nums}.period{font-size:10px;letter-spacing:1px;color:#d4dfeb;font-weight:800}
+.event{position:absolute;top:calc(5% + 68px);left:50%;transform:translateX(-50%);background:#e11d48;padding:8px 18px;border-radius:4px;font-weight:900;display:none;white-space:nowrap}
+@media(max-width:600px){.wrap{min-width:96vw}.team{min-width:0;flex:1;padding:7px;gap:5px}.swatch{width:8px;min-width:8px;height:32px}.name{font-size:var(--team-font-size,12px);white-space:normal}.score{font-size:20px}.brand{font-size:11px;padding:0 7px}.mid{min-width:80px;padding:6px}.time{font-size:var(--timer-font-size,17px)}}
+</style></head><body>
+<div class="wrap"><div class="brand">HDS 24</div>
+<div class="team"><span class="swatch" id="swatch_a"></span><span class="name" id="name_a">TEAM A</span><span class="score" id="score_a">0</span></div>
+<div class="mid"><div class="time" id="time">00:00</div><div class="period" id="period">1ST HALF</div></div>
+<div class="team"><span class="score" id="score_b">0</span><span class="name" id="name_b">TEAM B</span><span class="swatch" id="swatch_b"></span></div></div>
+<div class="event" id="event"></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+const SUPABASE_URL="https://mnuwexetsebpfiuosxje.supabase.co";
+const SUPABASE_KEY="sb_publishable_AWLGuyWh7X7tFOQ8Qp_KUQ_7Dc0CuoH";
+const TABLE="scoreboard",ROW_ID=1;
+const db=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+let base={timer_seconds:0,match_status:"NOT STARTED",updated_at:null},eventSeen="",eventHideHandle=null;
+const $=id=>document.getElementById(id);
+function safeColor(value,fallback){return typeof value==="string"&&/^#[0-9a-f]{6}$/i.test(value)?value:fallback;}
+function clamp(value,min,max,fallback){
+ const n=Number(value);
+ return Number.isFinite(n)?Math.min(max,Math.max(min,n)):fallback;
+}
+function applySettings(d){
+ const root=document.documentElement;
+ const scale=clamp(d.overlay_scale,50,150,100)/100;
+ const top=clamp(d.overlay_top,0,30,5);
+ const width=clamp(d.overlay_width,60,100,100);
+ const teamSize=clamp(d.team_font_size,10,30,16);
+ const timerSize=clamp(d.timer_font_size,12,40,20);
+ root.style.setProperty("--overlay-scale",String(scale));
+ root.style.setProperty("--overlay-top",top+"%");
+ root.style.setProperty("--overlay-width",width+"%");
+ root.style.setProperty("--team-font-size",teamSize+"px");
+ root.style.setProperty("--timer-font-size",timerSize+"px");
+}
+function render(d){
+ applySettings(d);
+ $("name_a").textContent=d.team_a||"TEAM A";
+ $("name_b").textContent=d.team_b||"TEAM B";
+ $("score_a").textContent=Number(d.score_a||0);
+ $("score_b").textContent=Number(d.score_b||0);
+ $("swatch_a").style.backgroundColor=safeColor(d.jersey_a,"#16a34a");
+ $("swatch_b").style.backgroundColor=safeColor(d.jersey_b,"#38bdf8");
+ $("period").textContent=d.period||"1ST HALF";
+ if(d.event_text&&d.event_text!==eventSeen){
+  eventSeen=d.event_text;
+  $("event").textContent=d.event_text;
+  $("event").style.display="block";
+  if(eventHideHandle)clearTimeout(eventHideHandle);
+  eventHideHandle=setTimeout(()=>$("event").style.display="none",4500);
+ }
+ drawTime();
+}
+function getDisplaySeconds(){
+ let seconds=Math.max(0,Number(base.timer_seconds||0));
+ if(base.match_status==="LIVE"&&base.updated_at){
+  const stamp=Date.parse(base.updated_at);
+  if(Number.isFinite(stamp))seconds+=Math.max(0,Math.floor((Date.now()-stamp)/1000));
+ }
+ return seconds;
+}
+function drawTime(){
+ const s=getDisplaySeconds();
+ $("time").textContent=String(Math.floor(s/60)).padStart(2,"0")+":"+String(s%60).padStart(2,"0");
+}
+async function refresh(){
+ const {data,error}=await db.from(TABLE).select("*").eq("id",ROW_ID).maybeSingle();
+ if(!error&&data){base=data;render(data);}
+}
+refresh();
+db.channel("scoreboard-live").on("postgres_changes",{event:"*",schema:"public",table:TABLE},p=>{
+ if(p.new&&p.new.id===ROW_ID){base=p.new;render(p.new);}
+}).subscribe();
+setInterval(refresh,5000);
+setInterval(drawTime,250);
+</script></body></html>
